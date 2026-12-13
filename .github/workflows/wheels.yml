@@ -84,6 +84,7 @@ jobs:
       - uses: PyO3/maturin-action@v1
         env:
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+          BINDGEN_EXTRA_CLANG_ARGS: '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
           RUSTFLAGS: '--remap-path-prefix=C:\Users\runneradmin=/build'
         with:
           target: x64
