@@ -1,13 +1,13 @@
 name: Wheels
 
-# Builds wheels for every platform and runs a smoke test. Manual only; never uploads to PyPI.
+# Builds abi3 wheels (one per OS and CPU, Python 3.12+) and runs a smoke test. Manual only; never uploads to PyPI.
 on:
   workflow_dispatch:
     inputs:
       ref:
         description: "Tag or commit to build"
         required: true
-        default: "v0.2.1"
+        default: "v0.2.2"
 
 permissions:
   contents: read
@@ -31,8 +31,9 @@ jobs:
         with:
           target: ${{ matrix.target }}
           manylinux: "2_28"
+          docker-options: -e CFLAGS=-ffile-prefix-map=${{ github.workspace }}=/build -e CXXFLAGS=-ffile-prefix-map=${{ github.workspace }}=/build -e RUSTFLAGS=--remap-path-prefix=${{ github.workspace }}=/build
           before-script-linux: dnf install -y clang-devel cmake
-          args: --release --out dist -i python3.12 python3.13 python3.14
+          args: --release --out dist -i python3.12
       - name: Drop SBOM files that hold CI paths
         shell: bash
         run: |
@@ -50,6 +51,22 @@ jobs:
                       zo.writestr(i, data)
               os.replace(tmp, w)
           PY
+      - name: Check wheels for CI paths
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, re, zipfile, sys
+          pat = re.compile(rb"/Users/|/home/runner|runneradmin|/workspace/|conda-bld|_h_env|_build_env|/opt/conda|/home/conda|/Users/runner|/__w/")
+          bad = 0
+          for w in glob.glob("dist/*.whl"):
+              with zipfile.ZipFile(w) as z:
+                  for n in z.namelist():
+                      hits = pat.findall(z.read(n))
+                      if hits:
+                          bad += len(hits); print(w, n, len(hits), sorted(set(hits)))
+          print("CI path hits:", bad)
+          sys.exit(1 if bad else 0)
+          PY
       - uses: actions/upload-artifact@v4
         with: { name: "wheels-linux-${{ matrix.target }}", path: dist }
 
@@ -62,12 +79,7 @@ jobs:
         shell: bash
         run: rm -rf .cargo
       - uses: actions/setup-python@v5
-        with:
-          python-version: |
-            3.12
-            3.13
-            3.14
-      # cargo now puts OUT_DIR in build/<crate>/<hash>; lightgbm3-sys passes it to xcopy, which reads the slash as a switch
+        with: { python-version: "3.12" }
       # lightgbm3-sys 1.0.11 does not build on Windows as shipped: cargo's build/<crate>/<hash> OUT_DIR breaks its xcopy call,
       # and the nanoarrow library it needs is never linked
       - name: Patch lightgbm3-sys for Windows
@@ -75,10 +87,6 @@ jobs:
         run: |
           cargo fetch --locked
           python - <<'PY'
-          # lightgbm3-sys 1.0.11 fixes for Windows builds.
-          # 1) cargo puts OUT_DIR in build/<crate>/<hash>; the crate hands that path to xcopy,
-          #    which reads the "/<hash>" part as a switch. Use backslashes.
-          # 2) nanoarrow is built next to the static library but is not part of it; link it.
           import glob
           import os
 
@@ -124,7 +132,7 @@ jobs:
           RUSTFLAGS: '--remap-path-prefix=C:\Users\runneradmin=/build'
         with:
           target: x64
-          args: --release --out dist -i python3.12 python3.13 python3.14
+          args: --release --out dist -i python3.12
       - name: Drop SBOM files that hold CI paths
         shell: bash
         run: |
@@ -141,6 +149,22 @@ jobs:
                           data = b"".join(l for l in data.splitlines(True) if b"/sboms/" not in l)
                       zo.writestr(i, data)
               os.replace(tmp, w)
+          PY
+      - name: Check wheels for CI paths
+        shell: bash
+        run: |
+          python - <<'PY'
+          import glob, re, zipfile, sys
+          pat = re.compile(rb"/Users/|/home/runner|runneradmin|/workspace/|conda-bld|_h_env|_build_env|/opt/conda|/home/conda|/Users/runner|/__w/")
+          bad = 0
+          for w in glob.glob("dist/*.whl"):
+              with zipfile.ZipFile(w) as z:
+                  for n in z.namelist():
+                      hits = pat.findall(z.read(n))
+                      if hits:
+                          bad += len(hits); print(w, n, len(hits), sorted(set(hits)))
+          print("CI path hits:", bad)
+          sys.exit(1 if bad else 0)
           PY
       - uses: actions/upload-artifact@v4
         with: { name: wheels-windows-x64, path: dist }
@@ -161,11 +185,7 @@ jobs:
       - name: Drop macOS-only cargo config
         run: rm -rf .cargo
       - uses: actions/setup-python@v5
-        with:
-          python-version: |
-            3.12
-            3.13
-            3.14
+        with: { python-version: "3.12" }
       # conda-forge libomp is built for old macOS targets, so the wheels stay installable there
       - uses: mamba-org/setup-micromamba@v2
         with:
@@ -177,14 +197,37 @@ jobs:
         run: |
           OMP="$MAMBA_ROOT_PREFIX/envs/omp"
           export OpenMP_ROOT="$OMP" CMAKE_PREFIX_PATH="$OMP" CPATH="$OMP/include" LIBRARY_PATH="$OMP/lib"
-          export RUSTFLAGS="--remap-path-prefix=/Users/runner=/build"
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/build --remap-path-prefix=/Users/runner=/build"
+          export CFLAGS="-ffile-prefix-map=$GITHUB_WORKSPACE=/build" CXXFLAGS="-ffile-prefix-map=$GITHUB_WORKSPACE=/build"
           python3.12 -m pip install --upgrade maturin delocate
-          python3.12 -m maturin build --release --auditwheel skip --target ${{ matrix.target }}-apple-darwin --out raw -i python3.12 python3.13 python3.14
+          python3.12 -m maturin build --release --auditwheel skip --target ${{ matrix.target }}-apple-darwin --out raw -i python3.12
           DYLD_LIBRARY_PATH="$OMP/lib" delocate-wheel -w dist -v raw/*.whl
+      - name: Strip conda build paths from the bundled libomp
+        run: |
+          python3.12 -m pip install --upgrade wheel
+          mkdir fixed
+          for w in dist/*.whl; do
+            rm -rf unp && python3.12 -m wheel unpack -d unp "$w"
+            for lib in $(find unp -name '*.dylib'); do
+              python3.12 - "$lib" <<'PY'
+          import re, sys
+          p = sys.argv[1]
+          b = open(p, "rb").read()
+          pat = re.compile(rb"/Users/runner/(?:miniforge3|micromamba|miniconda3)[A-Za-z0-9_./\-]*?/work(?=/)")
+          n = len(pat.findall(b))
+          b = pat.sub(lambda m: b"/build" + b"/" * (len(m.group(0)) - 6), b)
+          open(p, "wb").write(b)
+          print(p, "patched", n)
+          PY
+              codesign --force --sign - "$lib"
+            done
+            python3.12 -m wheel pack -d fixed unp/*
+          done
+          rm -rf dist && mv fixed dist && ls dist
       - name: Drop SBOM files that hold CI paths
         shell: bash
         run: |
-          python - <<'PY'
+          python3.12 - <<'PY'
           import glob, zipfile, os
           for w in glob.glob("dist/*.whl"):
               tmp = w + ".tmp"
@@ -197,6 +240,22 @@ jobs:
                           data = b"".join(l for l in data.splitlines(True) if b"/sboms/" not in l)
                       zo.writestr(i, data)
               os.replace(tmp, w)
+          PY
+      - name: Check wheels for CI paths
+        shell: bash
+        run: |
+          python3.12 - <<'PY'
+          import glob, re, zipfile, sys
+          pat = re.compile(rb"/Users/|/home/runner|runneradmin|/workspace/|conda-bld|_h_env|_build_env|/opt/conda|/home/conda|/Users/runner|/__w/")
+          bad = 0
+          for w in glob.glob("dist/*.whl"):
+              with zipfile.ZipFile(w) as z:
+                  for n in z.namelist():
+                      hits = pat.findall(z.read(n))
+                      if hits:
+                          bad += len(hits); print(w, n, len(hits), sorted(set(hits)))
+          print("CI path hits:", bad)
+          sys.exit(1 if bad else 0)
           PY
       - uses: actions/upload-artifact@v4
         with: { name: "wheels-macos-${{ matrix.target }}", path: dist }

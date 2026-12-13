@@ -22,8 +22,8 @@ or from `conda-forge` repository with `conda`:
 conda install subsurfix
 ```
 
-Python 3.12 or newer. Prebuilt wheels are for macOS arm64; on other systems pip builds from source, which needs
-Rust, a C/C++ compiler and libclang. Building from a clone, and installing the [MODFLOW 6](https://www.usgs.gov/software/modflow-6-usgs-modular-hydrologic-model) (the U.S. Geological Survey modular hydrologic model; Langevin et al., 2017) program
+Python 3.12 or newer (tested up to 3.14). Prebuilt wheels cover Windows, Intel and Apple Silicon Macs, and Linux x86_64 and aarch64; one wheel works for every Python from 3.12 on. If no wheel fits, pip builds from source, which needs
+Rust, a C/C++ compiler, CMake and libclang. Building from a clone, and installing the [MODFLOW 6](https://www.usgs.gov/software/modflow-6-usgs-modular-hydrologic-model) (the U.S. Geological Survey modular hydrologic model; Langevin et al., 2017) program
 for examples 09 and 10, are covered in [`examples/README.md`](examples/README.md#setup).
 
 ## Quick start

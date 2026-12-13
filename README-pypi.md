@@ -13,7 +13,7 @@
 
 SubsurfiX is under active development, and many functions are still experimental and not fully validated. Please use with caution.
 
-Requires Python 3.12 or newer. Installation details, executed example notebooks, figures and release history are on [GitHub](https://github.com/GeoLarryLai/SubsurfiX).
+Requires Python 3.12 or newer (tested up to 3.14). Installation details, executed example notebooks, figures and release history are on [GitHub](https://github.com/GeoLarryLai/SubsurfiX).
 
 ## Citation
 
