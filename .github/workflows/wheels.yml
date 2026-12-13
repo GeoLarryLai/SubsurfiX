@@ -1,0 +1,110 @@
+name: Wheels
+
+# Builds wheels for every platform and runs a smoke test. Manual only; never uploads to PyPI.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag or commit to build"
+        required: true
+        default: "v0.2.1"
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, target: x86_64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: "2014"
+          args: --release --out dist -i python3.12 python3.13 python3.14
+      - uses: actions/upload-artifact@v4
+        with: { name: "wheels-linux-${{ matrix.target }}", path: dist }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.12
+            3.13
+            3.14
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: x64
+          args: --release --out dist -i python3.12 python3.13 python3.14
+      - uses: actions/upload-artifact@v4
+        with: { name: wheels-windows-x64, path: dist }
+
+  macos:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.12
+            3.13
+            3.14
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist -i python3.12 python3.13 python3.14
+      - uses: actions/upload-artifact@v4
+        with: { name: "wheels-macos-${{ matrix.target }}", path: dist }
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with: { name: sdist, path: dist }
+
+  smoke:
+    needs: [linux, windows, macos]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-15, macos-15-intel]
+        python: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "wheels-*", path: dist, merge-multiple: true }
+      - name: Install wheel and dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-index --find-links dist --no-deps subsurfix
+          python -m pip install --find-links dist subsurfix
+      - name: Import and CLI
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          python -c "import subsurfix, subsurfix._native; print(subsurfix.__file__)"
