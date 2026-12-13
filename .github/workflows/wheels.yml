@@ -173,13 +173,14 @@ jobs:
           create-args: llvm-openmp
           init-shell: none
           cache-environment: false
-      - name: Build (maturin bundles libomp into the wheel)
+      - name: Build and bundle libomp
         run: |
           OMP="$MAMBA_ROOT_PREFIX/envs/omp"
           export OpenMP_ROOT="$OMP" CMAKE_PREFIX_PATH="$OMP" CPATH="$OMP/include" LIBRARY_PATH="$OMP/lib"
-          export RUSTFLAGS="--remap-path-prefix=/Users/runner=/build -C link-arg=-Wl,-rpath,$OMP/lib"
-          python3.12 -m pip install --upgrade maturin
-          python3.12 -m maturin build --release --target ${{ matrix.target }}-apple-darwin --out dist -i python3.12 python3.13 python3.14
+          export RUSTFLAGS="--remap-path-prefix=/Users/runner=/build"
+          python3.12 -m pip install --upgrade maturin delocate
+          python3.12 -m maturin build --release --auditwheel skip --target ${{ matrix.target }}-apple-darwin --out raw -i python3.12 python3.13 python3.14
+          DYLD_LIBRARY_PATH="$OMP/lib" delocate-wheel -w dist -v raw/*.whl
       - name: Drop SBOM files that hold CI paths
         shell: bash
         run: |
