@@ -24,10 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
+      # .cargo/config.toml pins macOS-only compilers and paths; drop it for CI builds
+      - name: Drop macOS-only cargo config
+        run: rm -rf .cargo
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
-          manylinux: "2014"
+          manylinux: "2_28"
+          before-script-linux: dnf install -y clang-devel cmake
           args: --release --out dist -i python3.12 python3.13 python3.14
       - uses: actions/upload-artifact@v4
         with: { name: "wheels-linux-${{ matrix.target }}", path: dist }
@@ -37,6 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
+      - name: Drop macOS-only cargo config
+        shell: bash
+        run: rm -rf .cargo
       - uses: actions/setup-python@v5
         with:
           python-version: |
@@ -44,6 +51,8 @@ jobs:
             3.13
             3.14
       - uses: PyO3/maturin-action@v1
+        env:
+          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         with:
           target: x64
           args: --release --out dist -i python3.12 python3.13 python3.14
@@ -51,24 +60,40 @@ jobs:
         with: { name: wheels-windows-x64, path: dist }
 
   macos:
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64, aarch64]
+        include:
+          - { runner: macos-15, target: aarch64, deployment: "11.0" }
+          - { runner: macos-15-intel, target: x86_64, deployment: "10.13" }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
+      - name: Drop macOS-only cargo config
+        run: rm -rf .cargo
       - uses: actions/setup-python@v5
         with:
           python-version: |
             3.12
             3.13
             3.14
-      - uses: PyO3/maturin-action@v1
+      # conda-forge libomp is built for old macOS targets, so the wheels stay installable there
+      - uses: mamba-org/setup-micromamba@v2
         with:
-          target: ${{ matrix.target }}
-          args: --release --out dist -i python3.12 python3.13 python3.14
+          environment-name: omp
+          create-args: llvm-openmp
+          init-shell: none
+          cache-environment: false
+      - name: Build and bundle libomp
+        run: |
+          OMP="$MAMBA_ROOT_PREFIX/envs/omp"
+          export OpenMP_ROOT="$OMP" CMAKE_PREFIX_PATH="$OMP" CPATH="$OMP/include" LIBRARY_PATH="$OMP/lib"
+          python3.12 -m pip install --upgrade maturin delocate
+          python3.12 -m maturin build --release --target ${{ matrix.target }}-apple-darwin --out raw -i python3.12 python3.13 python3.14
+          DYLD_LIBRARY_PATH="$OMP/lib" delocate-wheel -w dist -v raw/*.whl
       - uses: actions/upload-artifact@v4
         with: { name: "wheels-macos-${{ matrix.target }}", path: dist }
 
@@ -103,8 +128,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --no-index --find-links dist --no-deps subsurfix
           python -m pip install --find-links dist subsurfix
-      - name: Import and CLI
+      - name: Import
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
-          python -c "import subsurfix, subsurfix._native; print(subsurfix.__file__)"
+          python -c "import subsurfix, subsurfix._native; print(subsurfix.__file__, subsurfix.__version__)"
