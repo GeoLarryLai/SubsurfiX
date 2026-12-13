@@ -33,6 +33,23 @@ jobs:
           manylinux: "2_28"
           before-script-linux: dnf install -y clang-devel cmake
           args: --release --out dist -i python3.12 python3.13 python3.14
+      - name: Drop SBOM files that hold CI paths
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile, os
+          for w in glob.glob("dist/*.whl"):
+              tmp = w + ".tmp"
+              with zipfile.ZipFile(w) as zi, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zo:
+                  for i in zi.infolist():
+                      if "/sboms/" in i.filename:
+                          continue
+                      data = zi.read(i.filename)
+                      if i.filename.endswith(".dist-info/RECORD"):
+                          data = b"".join(l for l in data.splitlines(True) if b"/sboms/" not in l)
+                      zo.writestr(i, data)
+              os.replace(tmp, w)
+          PY
       - uses: actions/upload-artifact@v4
         with: { name: "wheels-linux-${{ matrix.target }}", path: dist }
 
@@ -50,12 +67,44 @@ jobs:
             3.12
             3.13
             3.14
+      # cargo now puts OUT_DIR in build/<crate>/<hash>; lightgbm3-sys passes it to xcopy, which reads the slash as a switch
+      - name: Patch lightgbm3-sys copy command for Windows paths
+        shell: bash
+        run: |
+          cargo fetch --locked
+          python - <<'PY'
+          import glob, os
+          f = glob.glob(os.path.expanduser("~/.cargo/registry/src/*/lightgbm3-sys-1.0.11/build.rs"))[0]
+          s = open(f).read()
+          a = '                    lgbm_root.to_str().unwrap(),\n                ])\n                .status()\n        } else {'
+          assert a in s
+          s = s.replace(a, '                    lgbm_root.to_str().unwrap().replace("/", "\\\\").as_str(),\n                ])\n                .status()\n        } else {')
+          open(f, "w").write(s)
+          PY
       - uses: PyO3/maturin-action@v1
         env:
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+          RUSTFLAGS: '--remap-path-prefix=C:\Users\runneradmin=/build'
         with:
           target: x64
           args: --release --out dist -i python3.12 python3.13 python3.14
+      - name: Drop SBOM files that hold CI paths
+        shell: bash
+        run: |
+          python - <<'PY'
+          import glob, zipfile, os
+          for w in glob.glob("dist/*.whl"):
+              tmp = w + ".tmp"
+              with zipfile.ZipFile(w) as zi, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zo:
+                  for i in zi.infolist():
+                      if "/sboms/" in i.filename:
+                          continue
+                      data = zi.read(i.filename)
+                      if i.filename.endswith(".dist-info/RECORD"):
+                          data = b"".join(l for l in data.splitlines(True) if b"/sboms/" not in l)
+                      zo.writestr(i, data)
+              os.replace(tmp, w)
+          PY
       - uses: actions/upload-artifact@v4
         with: { name: wheels-windows-x64, path: dist }
 
@@ -87,13 +136,30 @@ jobs:
           create-args: llvm-openmp
           init-shell: none
           cache-environment: false
-      - name: Build and bundle libomp
+      - name: Build (maturin bundles libomp into the wheel)
         run: |
           OMP="$MAMBA_ROOT_PREFIX/envs/omp"
           export OpenMP_ROOT="$OMP" CMAKE_PREFIX_PATH="$OMP" CPATH="$OMP/include" LIBRARY_PATH="$OMP/lib"
-          python3.12 -m pip install --upgrade maturin delocate
-          python3.12 -m maturin build --release --target ${{ matrix.target }}-apple-darwin --out raw -i python3.12 python3.13 python3.14
-          DYLD_LIBRARY_PATH="$OMP/lib" delocate-wheel -w dist -v raw/*.whl
+          export RUSTFLAGS="--remap-path-prefix=/Users/runner=/build -C link-arg=-Wl,-rpath,$OMP/lib"
+          python3.12 -m pip install --upgrade maturin
+          python3.12 -m maturin build --release --target ${{ matrix.target }}-apple-darwin --out dist -i python3.12 python3.13 python3.14
+      - name: Drop SBOM files that hold CI paths
+        shell: bash
+        run: |
+          python - <<'PY'
+          import glob, zipfile, os
+          for w in glob.glob("dist/*.whl"):
+              tmp = w + ".tmp"
+              with zipfile.ZipFile(w) as zi, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zo:
+                  for i in zi.infolist():
+                      if "/sboms/" in i.filename:
+                          continue
+                      data = zi.read(i.filename)
+                      if i.filename.endswith(".dist-info/RECORD"):
+                          data = b"".join(l for l in data.splitlines(True) if b"/sboms/" not in l)
+                      zo.writestr(i, data)
+              os.replace(tmp, w)
+          PY
       - uses: actions/upload-artifact@v4
         with: { name: "wheels-macos-${{ matrix.target }}", path: dist }
 
